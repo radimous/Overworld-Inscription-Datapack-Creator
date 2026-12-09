@@ -41,7 +41,6 @@ const ingredientList = document.getElementById('ingredient-list') as HTMLDivElem
 const addIngredientButton = document.getElementById('add-ingredient') as HTMLButtonElement
 const downloadBtn = document.getElementById('download-btn') as HTMLButtonElement
 const previewBtn = document.getElementById('preview-btn') as HTMLButtonElement
-const playerModeToggle = document.getElementById('player-mode-toggle') as HTMLInputElement
 const pendingFileNameEl = document.getElementById('pending-file-name') as HTMLDivElement
 const validationWarning = document.getElementById('validation-warning') as HTMLDivElement
 
@@ -126,7 +125,8 @@ class OrbitCamera {
 	private viewDist: number
 	private readonly onRender: (view: mat4) => void
 	private center: [number, number, number]
-	private playerPosition: [number, number, number]
+	private initialCenter: [number, number, number]
+	private initialViewDist: number
 
 	constructor(
 		el: HTMLElement,
@@ -136,27 +136,41 @@ class OrbitCamera {
 	) {
 		this.onRender = onRender
 		this.center = center
+		this.initialCenter = [...center]
 		this.viewDist = viewDist
-		this.playerPosition = [center[0], center[1] + 1.6, center[2] + viewDist]
-		let dragPos: [number, number] | null = null
+		this.initialViewDist = viewDist
+		let dragPos: [number, number, number] | null = null
 
 		el.addEventListener('mousedown', evt => {
-			if (evt.button === 0) {
-				dragPos = [evt.clientX, evt.clientY]
+			if (evt.button === 1) {
+				evt.preventDefault()
+				dragPos = null
+				this.reset()
+				return
+			}
+			if (evt.button === 0 || evt.button === 2) {
+				evt.preventDefault()
+				dragPos = [evt.clientX, evt.clientY, evt.button]
 			}
 		})
 		window.addEventListener('mousemove', evt => {
 			if (dragPos) {
 				const dx = evt.clientX - dragPos[0]
 				const dy = evt.clientY - dragPos[1]
-				if (playerModeToggle.checked) {
-					this.yRotation -= dx / 100
-					this.xRotation -= dy / 100
+				if (dragPos[2] === 2) {
+					const scale = Math.max(this.viewDist, 4) / Math.max(1, el.clientHeight)
+					const sinX = Math.sin(this.xRotation)
+					const cosX = Math.cos(this.xRotation)
+					const sinY = Math.sin(this.yRotation)
+					const cosY = Math.cos(this.yRotation)
+					this.center[0] += (-dx * cosY + dy * sinY * sinX) * scale
+					this.center[1] += dy * cosX * scale
+					this.center[2] += (-dx * sinY - dy * cosY * sinX) * scale
 				} else {
 					this.yRotation += dx / 100
 					this.xRotation += dy / 100
 				}
-				dragPos = [evt.clientX, evt.clientY]
+				dragPos = [evt.clientX, evt.clientY, dragPos[2]]
 				this.redraw()
 			}
 		})
@@ -168,6 +182,10 @@ class OrbitCamera {
 			this.viewDist += evt.deltaY / 100
 			this.redraw()
 		}, { passive: false })
+		el.addEventListener('contextmenu', evt => evt.preventDefault())
+		el.addEventListener('auxclick', evt => {
+			if (evt.button === 1) evt.preventDefault()
+		})
 
 		let touchPos: [number, number] | null = null
 		let pinchDist: number | null = null
@@ -183,13 +201,8 @@ class OrbitCamera {
 				evt.preventDefault()
 				const dx = evt.touches[0].clientX - touchPos[0]
 				const dy = evt.touches[0].clientY - touchPos[1]
-				if (playerModeToggle.checked) {
-					this.yRotation -= dx / 100
-					this.xRotation -= dy / 100
-				} else {
-					this.yRotation += dx / 100
-					this.xRotation += dy / 100
-				}
+				this.yRotation += dx / 100
+				this.xRotation += dy / 100
 				touchPos = [evt.touches[0].clientX, evt.touches[0].clientY]
 				this.redraw()
 			} else if (evt.touches.length === 2 && pinchDist !== null) {
@@ -204,78 +217,6 @@ class OrbitCamera {
 			touchPos = null
 			pinchDist = null
 		})
-
-		const pressedKeys = new Set<string>()
-		let movementFrame: number | null = null
-
-		const isViewportActive = () => el.matches(':hover') || document.activeElement === el
-
-		window.addEventListener('keydown', evt => {
-			const key = evt.code === 'Space'
-				? 'space'
-				: evt.key.toLowerCase()
-			const allowedKeys = playerModeToggle.checked
-				? ['w', 'a', 's', 'd', 'shift', 'control', 'space']
-				: ['w', 'a', 's', 'd']
-			if (!isViewportActive() || !allowedKeys.includes(key)) return
-			evt.preventDefault()
-			pressedKeys.add(key)
-			if (movementFrame === null) {
-				const move = () => {
-					if (pressedKeys.size === 0) {
-						movementFrame = null
-						return
-					}
-
-					if (!playerModeToggle.checked) {
-						const step = 0.025
-						if (pressedKeys.has('a')) this.yRotation -= step
-						if (pressedKeys.has('d')) this.yRotation += step
-						if (pressedKeys.has('w')) this.xRotation -= step
-						if (pressedKeys.has('s')) this.xRotation += step
-						this.xRotation = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.xRotation))
-					} else {
-						const step = 0.12
-						const forwardX = -Math.sin(this.yRotation)
-						const forwardZ = -Math.cos(this.yRotation)
-						const rightX = Math.cos(this.yRotation)
-						const rightZ = -Math.sin(this.yRotation)
-						let dx = 0
-						let dz = 0
-						if (pressedKeys.has('w')) { dx += forwardX; dz += forwardZ }
-						if (pressedKeys.has('s')) { dx -= forwardX; dz -= forwardZ }
-						if (pressedKeys.has('d')) { dx += rightX; dz += rightZ }
-						if (pressedKeys.has('a')) { dx -= rightX; dz -= rightZ }
-						this.playerPosition[0] += dx * step
-						this.playerPosition[2] += dz * step
-						if (pressedKeys.has('space')) this.playerPosition[1] += step
-						if (pressedKeys.has('shift') || pressedKeys.has('control')) this.playerPosition[1] -= step
-					}
-
-					this.redraw()
-					movementFrame = requestAnimationFrame(move)
-				}
-				movementFrame = requestAnimationFrame(move)
-			}
-		})
-
-		window.addEventListener('keyup', evt => {
-			const key = evt.code === 'Space' ? 'space' : evt.key.toLowerCase()
-			pressedKeys.delete(key)
-		})
-		window.addEventListener('blur', () => pressedKeys.clear())
-
-		playerModeToggle.addEventListener('change', () => {
-			pressedKeys.clear()
-			if (playerModeToggle.checked) {
-				this.resetForMovementMode()
-			} else {
-				this.yRotation = 0.5
-				this.xRotation = 0.8
-				this.center = [...this.center]
-			}
-			this.redraw()
-		})
 	}
 
 	private touchDistance(touches: TouchList) {
@@ -285,19 +226,18 @@ class OrbitCamera {
 	}
 
 	public setCenter(center: [number, number, number], viewDist: number) {
-		this.center = center
+		this.center = [...center]
+		this.initialCenter = [...center]
 		this.viewDist = viewDist
-		this.playerPosition = [center[0], center[1] + 1.6, center[2] + viewDist]
+		this.initialViewDist = viewDist
 		this.redraw()
 	}
 
-	public resetForMovementMode() {
-		const horizontalDistance = Math.cos(this.xRotation) * this.viewDist
-		this.playerPosition = [
-			this.center[0] + Math.sin(this.yRotation) * horizontalDistance,
-			this.center[1] + 1.6 + Math.sin(this.xRotation) * this.viewDist,
-			this.center[2] + Math.cos(this.yRotation) * horizontalDistance,
-		]
+	private reset() {
+		this.xRotation = 0.8
+		this.yRotation = 0.5
+		this.center = [...this.initialCenter]
+		this.viewDist = this.initialViewDist
 		this.redraw()
 	}
 
@@ -311,13 +251,6 @@ class OrbitCamera {
 		this.viewDist = Math.max(1, this.viewDist)
 
 		const view = mat4.create()
-		if (playerModeToggle.checked) {
-			mat4.rotate(view, view, -this.xRotation, [1, 0, 0])
-			mat4.rotate(view, view, -this.yRotation, [0, 1, 0])
-			mat4.translate(view, view, [-this.playerPosition[0], -this.playerPosition[1], -this.playerPosition[2]])
-			this.onRender(view)
-			return
-		}
 		mat4.translate(view, view, [0, 0, -this.viewDist])
 		mat4.rotate(view, view, this.xRotation, [1, 0, 0])
 		mat4.rotate(view, view, this.yRotation, [0, 1, 0])
