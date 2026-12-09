@@ -17,6 +17,7 @@ import { strToU8, zipSync } from 'fflate'
 // anything found in modset/. Equals the vanilla set when modset/ is empty.
 const BASE_URL = import.meta.env.BASE_URL
 const MERGED_ASSETS = `${BASE_URL}assets/merged/`
+const CAMERA_FIELD_OF_VIEW = 70 * Math.PI / 180
 
 // Keys in the generated JSON are bare paths for vanilla (e.g. "stone") and
 // full "namespace:path" identifiers for anything merged in from modset/.
@@ -128,6 +129,7 @@ class OrbitCamera {
 	private yRotation = 0.5
 	private viewDist: number
 	private readonly onRender: (view: mat4) => void
+	private structure: Structure
 	private center: [number, number, number]
 	private initialCenter: [number, number, number]
 	private initialViewDist: number
@@ -135,15 +137,17 @@ class OrbitCamera {
 	constructor(
 		el: HTMLElement,
 		onRender: (view: mat4) => void,
+		structure: Structure,
 		center: [number, number, number] = [0, 0, 0],
 		viewDist = 10,
 	) {
 		this.onRender = onRender
+		this.structure = structure
 		this.center = center
 		this.initialCenter = [...center]
 		this.viewDist = viewDist
 		this.initialViewDist = viewDist
-		let dragPos: [number, number, number] | null = null
+		let dragPos: [number, number, number, number] | null = null
 
 		el.addEventListener('mousedown', evt => {
 			if (evt.button === 1) {
@@ -154,7 +158,10 @@ class OrbitCamera {
 			}
 			if (evt.button === 0 || evt.button === 2) {
 				evt.preventDefault()
-				dragPos = [evt.clientX, evt.clientY, evt.button]
+				const depth = evt.button === 2
+					? this.getPickDepth(evt.clientX, evt.clientY, el) ?? this.viewDist
+					: this.viewDist
+				dragPos = [evt.clientX, evt.clientY, evt.button, depth]
 			}
 		})
 		window.addEventListener('mousemove', evt => {
@@ -162,7 +169,7 @@ class OrbitCamera {
 				const dx = evt.clientX - dragPos[0]
 				const dy = evt.clientY - dragPos[1]
 				if (dragPos[2] === 2) {
-					const scale = Math.max(this.viewDist, 4) / Math.max(1, el.clientHeight)
+					const scale = (2 * Math.tan(CAMERA_FIELD_OF_VIEW / 2) * dragPos[3]) / Math.max(1, el.clientHeight)
 					const sinX = Math.sin(this.xRotation)
 					const cosX = Math.cos(this.xRotation)
 					const sinY = Math.sin(this.yRotation)
@@ -174,7 +181,7 @@ class OrbitCamera {
 					this.yRotation += dx / 100
 					this.xRotation += dy / 100
 				}
-				dragPos = [evt.clientX, evt.clientY, dragPos[2]]
+				dragPos = [evt.clientX, evt.clientY, dragPos[2], dragPos[3]]
 				this.redraw()
 			}
 		})
@@ -223,17 +230,109 @@ class OrbitCamera {
 		})
 	}
 
+	private getPickDepth(clientX: number, clientY: number, el: HTMLElement): number | null {
+		const rect = el.getBoundingClientRect()
+		const width = Math.max(1, rect.width)
+		const height = Math.max(1, rect.height)
+		const size = this.structure.getSize()
+		const sinX = Math.sin(this.xRotation)
+		const cosX = Math.cos(this.xRotation)
+		const sinY = Math.sin(this.yRotation)
+		const cosY = Math.cos(this.yRotation)
+		const right: [number, number, number] = [cosY, 0, sinY]
+		const up: [number, number, number] = [sinX * sinY, cosX, -sinX * cosY]
+		const forward: [number, number, number] = [cosX * sinY, -sinX, -cosX * cosY]
+		const tanHalfFov = Math.tan(CAMERA_FIELD_OF_VIEW / 2)
+		const screenX = ((clientX - rect.left) / width * 2 - 1) * width / height * tanHalfFov
+		const screenY = (1 - (clientY - rect.top) / height * 2) * tanHalfFov
+		const ray: [number, number, number] = [
+			right[0] * screenX + up[0] * screenY + forward[0],
+			right[1] * screenX + up[1] * screenY + forward[1],
+			right[2] * screenX + up[2] * screenY + forward[2],
+		]
+		const rayLength = Math.hypot(...ray)
+		ray[0] /= rayLength
+		ray[1] /= rayLength
+		ray[2] /= rayLength
+		const origin: [number, number, number] = [
+			this.center[0] - forward[0] * this.viewDist,
+			this.center[1] - forward[1] * this.viewDist,
+			this.center[2] - forward[2] * this.viewDist,
+		]
+		const cameraIsInsideStructure = origin.every((coordinate, axis) => coordinate >= 0 && coordinate < size[axis])
+		const cameraCell = origin.map(Math.floor)
+
+		let rayStart = 0
+		let rayEnd = Infinity
+		for (let axis = 0; axis < 3; axis += 1) {
+			if (Math.abs(ray[axis]) < 1e-8) {
+				if (origin[axis] < 0 || origin[axis] >= size[axis]) return null
+				continue
+			}
+			const first = -origin[axis] / ray[axis]
+			const second = (size[axis] - origin[axis]) / ray[axis]
+			rayStart = Math.max(rayStart, Math.min(first, second))
+			rayEnd = Math.min(rayEnd, Math.max(first, second))
+		}
+		if (rayEnd < rayStart || rayEnd < 0) return null
+
+		let distance = Math.max(rayStart, 0) + 1e-6
+		const point = [
+			origin[0] + ray[0] * distance,
+			origin[1] + ray[1] * distance,
+			origin[2] + ray[2] * distance,
+		]
+		const cell = point.map(Math.floor)
+		const step = ray.map(value => Math.sign(value))
+		const delta = ray.map(value => Math.abs(value) < 1e-8 ? Infinity : Math.abs(1 / value))
+		const next = ray.map((value, axis) => {
+			if (step[axis] === 0) return Infinity
+			const boundary = step[axis] > 0 ? cell[axis] + 1 : cell[axis]
+			return distance + (boundary - point[axis]) / value
+		})
+		const maxSteps = size[0] + size[1] + size[2] + 3
+		const forwardDepthPerUnit = ray[0] * forward[0] + ray[1] * forward[1] + ray[2] * forward[2]
+
+		for (let visited = 0; visited < maxSteps; visited += 1) {
+			if (cell[0] < 0 || cell[0] >= size[0] || cell[1] < 0 || cell[1] >= size[1] || cell[2] < 0 || cell[2] >= size[2] || distance > rayEnd) return null
+			const block = this.structure.getBlock(cell as [number, number, number])
+			const isCameraCell = cameraIsInsideStructure
+				&& cell[0] === cameraCell[0]
+				&& cell[1] === cameraCell[1]
+				&& cell[2] === cameraCell[2]
+			if (block && !isCameraCell) {
+				const blockId = block.state.getName().toString()
+				if (blockId !== 'minecraft:air' && blockId !== 'minecraft:cave_air' && blockId !== 'minecraft:void_air') {
+					const depth = distance * forwardDepthPerUnit
+					return depth > 0 ? depth : null
+				}
+			}
+
+			const nextDistance = Math.min(next[0], next[1], next[2])
+			if (!Number.isFinite(nextDistance)) return null
+			distance = nextDistance
+			for (let axis = 0; axis < 3; axis += 1) {
+				if (next[axis] <= nextDistance + 1e-10) {
+					cell[axis] += step[axis]
+					next[axis] += delta[axis]
+				}
+			}
+		}
+		return null
+	}
+
 	private touchDistance(touches: TouchList) {
 		const dx = touches[0].clientX - touches[1].clientX
 		const dy = touches[0].clientY - touches[1].clientY
 		return Math.sqrt(dx * dx + dy * dy)
 	}
 
-	public setCenter(center: [number, number, number], viewDist: number) {
+	public setCenter(center: [number, number, number], viewDist: number, structure: Structure) {
 		this.center = [...center]
 		this.initialCenter = [...center]
 		this.viewDist = viewDist
 		this.initialViewDist = viewDist
+		this.structure = structure
 		this.redraw()
 	}
 
@@ -368,9 +467,9 @@ async function loadStructure(file: File) {
 				if (invisibleToggle.checked) {
 					renderer.drawInvisibleBlocks(view)
 				}
-			}, center, viewDist)
+			}, structure, center, viewDist)
 		} else {
-			camera.setCenter(center, viewDist)
+			camera.setCenter(center, viewDist, structure)
 		}
 
 		resizeCanvas()
