@@ -128,6 +128,7 @@ html, body {
 #download-btn {
   font: inherit;
   font-size: 0.9rem;
+  margin-top: 0.5rem;
   cursor: pointer;
   background: #3a6ff2;
   color: white;
