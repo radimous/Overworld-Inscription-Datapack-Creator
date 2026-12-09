@@ -6,8 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Overworld Inscription Datapack Creator</title>
     <style>.sidebar-title-row{justify-content:space-between;align-items:center;display:flex}.vhapi-label{color:#000;background-color:#fc0;border-radius:.2em;align-items:center;padding:.2em .5em;font-size:.9em;font-weight:700;display:flex}.vhapi-label img{width:1em;height:1em;margin-right:.2em}</style>
-    <script type="module" crossorigin src="/Overworld-Inscription-Datapack-Creator/assets/index-BZCoHzpk.js"></script>
-    <link rel="stylesheet" crossorigin href="/Overworld-Inscription-Datapack-Creator/assets/index-DSXWmcPB.css">
+    <script type="module" crossorigin src="/Overworld-Inscription-Datapack-Creator/assets/index-zETHTTQu.js"></script>
+    <link rel="stylesheet" crossorigin href="/Overworld-Inscription-Datapack-Creator/assets/index-CEmmjdA-.css">
   </head>
   <body>
     <div id="app">
@@ -91,6 +91,14 @@
             <input id="file-input" type="file" accept=".nbt" />
             <label class="toggle"><input id="grid-toggle" type="checkbox" checked /> Grid</label>
             <label class="toggle"><input id="invisible-toggle" type="checkbox" /> Show invisible blocks</label>
+          </div>
+          <button id="block-counts-btn" type="button" disabled aria-controls="block-counts-popup" aria-expanded="false">Blocks</button>
+          <div id="block-counts-popup" class="block-counts-popup" role="dialog" aria-label="Structure block counts" hidden>
+            <div class="block-counts-heading">
+              <strong>Block counts</strong>
+              <button id="block-counts-close" type="button" aria-label="Close block counts">×</button>
+            </div>
+            <div id="block-counts" class="block-counts" aria-live="polite"></div>
           </div>
         </header>
         <main id="viewport" tabindex="0">
