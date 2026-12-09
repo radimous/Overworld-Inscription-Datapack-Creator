@@ -96,6 +96,114 @@ html, body {
   min-width: 0;
 }
 
+header {
+  position: relative;
+  z-index: 2;
+}
+
+#block-counts-btn {
+  margin-left: auto;
+  padding: 0.4rem 0.75rem;
+  font: inherit;
+  font-size: 0.85rem;
+  color: #e7e7ea;
+  background: #34343b;
+  border: 1px solid #4a4a52;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#block-counts-btn:hover:not(:disabled) {
+  background: #404048;
+}
+
+#block-counts-btn:disabled {
+  color: #83838c;
+  cursor: not-allowed;
+}
+
+.block-counts-popup {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 1rem;
+  z-index: 5;
+  width: min(24rem, calc(100vw - 2rem));
+  max-height: min(70vh, 32rem);
+  padding: 0.75rem;
+  overflow: hidden;
+  color: #e7e7ea;
+  background: #202024;
+  border: 1px solid #4a4a52;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.block-counts-popup[hidden] {
+  display: none;
+}
+
+.block-counts-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.65rem;
+  font-size: 0.9rem;
+}
+
+#block-counts-close {
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  color: #c7c7cf;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#block-counts-close:hover {
+  color: white;
+  background: #34343b;
+}
+
+.block-counts {
+  max-height: calc(min(70vh, 32rem) - 4.5rem);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  margin: 0;
+  padding-right: 0.5rem;
+  font-size: 0.8rem;
+  color: #c7c7cf;
+}
+
+.block-counts p {
+  margin: 0 0 0.4rem;
+  color: #9a9aa4;
+}
+
+.block-counts ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.block-counts li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.block-counts li span:first-child {
+  overflow-wrap: anywhere;
+}
+
 #datapack-form .ingredient-grid .field.horizontal {
   display: grid;
   grid-template-columns: minmax(7.5rem, 0.9fr) minmax(8rem, 1.1fr);

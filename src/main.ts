@@ -37,6 +37,10 @@ const structureIdInput = document.getElementById('structure-id') as HTMLInputEle
 const buildNameInput = document.getElementById('build-name') as HTMLInputElement
 const creatorInput = document.getElementById('creator') as HTMLInputElement
 const titleColorInput = document.getElementById('title-color') as HTMLInputElement
+const blockCountsButton = document.getElementById('block-counts-btn') as HTMLButtonElement
+const blockCountsPopup = document.getElementById('block-counts-popup') as HTMLDivElement
+const blockCountsCloseButton = document.getElementById('block-counts-close') as HTMLButtonElement
+const blockCountsOutput = document.getElementById('block-counts') as HTMLDivElement
 const ingredientList = document.getElementById('ingredient-list') as HTMLDivElement
 const addIngredientButton = document.getElementById('add-ingredient') as HTMLButtonElement
 const downloadBtn = document.getElementById('download-btn') as HTMLButtonElement
@@ -272,9 +276,22 @@ function structureFromNbt(root: NbtCompound) {
 
 let renderer: StructureRenderer | null = null
 let camera: OrbitCamera | null = null
+let loadedStructure: Structure | null = null
 let loadedStructureBytes: Uint8Array | null = null
 let loadedFileBaseName = ''
 let pendingStructureFile: File | null = null
+let cachedBlockCounts: Map<string, number> | null = null
+
+function resetBlockCountsWhenEmpty() {
+	if (loadedStructure) return
+	blockCountsButton.disabled = true
+	closeBlockCounts()
+	blockCountsOutput.replaceChildren()
+	cachedBlockCounts = null
+}
+
+resetBlockCountsWhenEmpty()
+window.addEventListener('pageshow', resetBlockCountsWhenEmpty)
 
 let structureIdManuallySet = false
 let buildNameManuallySet = false
@@ -329,6 +346,7 @@ async function loadStructure(file: File) {
 		const nbtFile = NbtFile.read(bytes)
 		const structure = structureFromNbt(nbtFile.root)
 		const size = structure.getSize()
+		loadedStructure = structure
 
 		if (!renderer) {
 			renderer = new StructureRenderer(gl!, structure, resources)
@@ -379,6 +397,10 @@ async function loadStructure(file: File) {
 		pendingFileNameEl.textContent = ''
 		previewBtn.disabled = true
 		dropzone.classList.remove('structure-selected')
+		blockCountsButton.disabled = false
+		cachedBlockCounts = null
+		closeBlockCounts()
+		blockCountsOutput.replaceChildren()
 	} catch (err) {
 		console.error(err)
 		setStatus(`Could not load "${file.name}": ${err instanceof Error ? err.message : err}`, true)
@@ -387,7 +409,12 @@ async function loadStructure(file: File) {
 
 async function setPendingStructure(file: File) {
 	pendingStructureFile = file
+	loadedStructure = null
 	loadedStructureBytes = null
+	cachedBlockCounts = null
+	blockCountsButton.disabled = true
+	closeBlockCounts()
+	blockCountsOutput.replaceChildren()
 	previewBtn.disabled = false
 	renderer = null
 	camera = null
@@ -409,6 +436,55 @@ function previewStructure() {
 }
 
 previewBtn.addEventListener('click', previewStructure)
+
+blockCountsButton.addEventListener('click', () => {
+	if (!loadedStructure) return
+	if (cachedBlockCounts === null) {
+		cachedBlockCounts = new Map()
+		for (const block of loadedStructure.getBlocks()) {
+			const blockId = block.state.getName().toString()
+			if (blockId === 'minecraft:air' || blockId === 'minecraft:cave_air' || blockId === 'minecraft:void_air') continue
+			cachedBlockCounts.set(blockId, (cachedBlockCounts.get(blockId) ?? 0) + 1)
+		}
+		const entries = [...cachedBlockCounts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+		const summary = document.createElement('p')
+		const total = entries.reduce((sum, [, count]) => sum + count, 0)
+		summary.textContent = `${total.toLocaleString()} blocks across ${entries.length.toLocaleString()} types`
+		blockCountsOutput.append(summary)
+		const list = document.createElement('ul')
+		for (const [blockId, count] of entries) {
+			const item = document.createElement('li')
+			const name = document.createElement('span')
+			name.textContent = blockId
+			const amount = document.createElement('span')
+			amount.textContent = count.toLocaleString()
+			item.append(name, amount)
+			list.append(item)
+		}
+		blockCountsOutput.append(list)
+	}
+	blockCountsPopup.hidden = !blockCountsPopup.hidden
+	blockCountsButton.setAttribute('aria-expanded', String(!blockCountsPopup.hidden))
+})
+
+blockCountsCloseButton.addEventListener('click', closeBlockCounts)
+document.addEventListener('pointerdown', event => {
+	const target = event.target
+	if (target instanceof Node && !blockCountsPopup.contains(target) && !blockCountsButton.contains(target)) {
+		closeBlockCounts()
+	}
+})
+document.addEventListener('keydown', event => {
+	if (event.key === 'Escape' && !blockCountsPopup.hidden) {
+		closeBlockCounts()
+		blockCountsButton.focus()
+	}
+})
+
+function closeBlockCounts() {
+	blockCountsPopup.hidden = true
+	blockCountsButton.setAttribute('aria-expanded', 'false')
+}
 
 async function downloadDatapack() {
 	if (!validateAllIds()) {

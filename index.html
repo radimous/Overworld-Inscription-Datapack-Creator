@@ -111,6 +111,14 @@
             <label class="toggle"><input id="grid-toggle" type="checkbox" checked /> Grid</label>
             <label class="toggle"><input id="invisible-toggle" type="checkbox" /> Show invisible blocks</label>
           </div>
+          <button id="block-counts-btn" type="button" disabled aria-controls="block-counts-popup" aria-expanded="false">Blocks</button>
+          <div id="block-counts-popup" class="block-counts-popup" role="dialog" aria-label="Structure block counts" hidden>
+            <div class="block-counts-heading">
+              <strong>Block counts</strong>
+              <button id="block-counts-close" type="button" aria-label="Close block counts">×</button>
+            </div>
+            <div id="block-counts" class="block-counts" aria-live="polite"></div>
+          </div>
         </header>
         <main id="viewport" tabindex="0">
           <canvas id="canvas"></canvas>
