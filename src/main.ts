@@ -125,6 +125,8 @@ resourcesPromise.then(() => {
 
 // === Orbit camera controls ===
 
+type Rotation = (clientX: number, clientY: number, dx: number, dy: number) => void
+
 class OrbitCamera {
 	private xRotation = 0.8
 	private yRotation = 0.5
@@ -149,8 +151,7 @@ class OrbitCamera {
 		this.viewDist = viewDist
 		this.initialViewDist = viewDist
 		let dragPos: [number, number, number, number] | null = null
-		// Decided when a drag starts, so orbiting through the structure doesn't switch modes mid-drag
-		let lookAround = false
+		let rotateTo: Rotation | null = null
 
 		el.addEventListener('mousedown', evt => {
 			if (evt.button === 1) {
@@ -167,7 +168,7 @@ class OrbitCamera {
 					? this.getPickDepth(evt.clientX, evt.clientY, el) ?? this.viewDist
 					: this.viewDist
 				dragPos = [evt.clientX, evt.clientY, evt.button, depth]
-				lookAround = this.isCameraInside()
+				rotateTo = evt.button === 0 ? this.startRotation(evt.clientX, evt.clientY, el) : null
 			}
 		})
 		window.addEventListener('mousemove', evt => {
@@ -184,7 +185,7 @@ class OrbitCamera {
 					this.center[1] += dy * cosX * scale
 					this.center[2] += (-dx * sinY - dy * cosY * sinX) * scale
 				} else {
-					this.rotate(dx, dy, lookAround)
+					rotateTo?.(evt.clientX, evt.clientY, dx, dy)
 				}
 				dragPos = [evt.clientX, evt.clientY, dragPos[2], dragPos[3]]
 				this.redraw()
@@ -249,7 +250,7 @@ class OrbitCamera {
 		el.addEventListener('touchstart', evt => {
 			if (evt.touches.length === 1) {
 				touchPos = [evt.touches[0].clientX, evt.touches[0].clientY]
-				lookAround = this.isCameraInside()
+				rotateTo = this.startRotation(evt.touches[0].clientX, evt.touches[0].clientY, el)
 			} else if (evt.touches.length === 2) {
 				pinchDist = this.touchDistance(evt.touches)
 			}
@@ -259,7 +260,7 @@ class OrbitCamera {
 				evt.preventDefault()
 				const dx = evt.touches[0].clientX - touchPos[0]
 				const dy = evt.touches[0].clientY - touchPos[1]
-				this.rotate(dx, dy, lookAround)
+				rotateTo?.(evt.touches[0].clientX, evt.touches[0].clientY, dx, dy)
 				touchPos = [evt.touches[0].clientX, evt.touches[0].clientY]
 				this.redraw()
 			} else if (evt.touches.length === 2 && pinchDist !== null) {
@@ -295,47 +296,68 @@ class OrbitCamera {
 		return this.getEye().every((coordinate, axis) => coordinate >= 0 && coordinate < size[axis])
 	}
 
-	// Orbits around the center from outside. With lookAround the camera stays put and turns instead,
-	// with the direction flipped so the scenery still follows the drag.
-	private rotate(dx: number, dy: number, lookAround: boolean) {
-		const eye = this.getEye()
-		const direction = lookAround ? -1 : 1
-		this.yRotation += direction * dx / 100
-		this.xRotation = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.xRotation + direction * dy / 100))
-		if (lookAround) {
-			const forward = this.getForward()
-			this.center = [
-				eye[0] + forward[0] * this.viewDist,
-				eye[1] + forward[1] * this.viewDist,
-				eye[2] + forward[2] * this.viewDist,
-			]
+	// Called when a drag starts; returns the function that applies each following pointer move.
+	// The mode is fixed here, so orbiting through the structure doesn't switch it mid-drag.
+	private startRotation(clientX: number, clientY: number, el: HTMLElement): Rotation {
+		if (this.isCameraInside()) {
+			// Turn in place, keeping the direction that was grabbed under the pointer
+			const grabbed = this.toWorldDirection(this.getCameraRay(clientX, clientY, el))
+			return (x, y) => this.lookSoThat(grabbed, this.getCameraRay(x, y, el))
+		}
+
+		return (_x, _y, dx, dy) => {
+			this.yRotation += dx / 100
+			this.xRotation += dy / 100
 		}
 	}
 
-	private getPickDepth(clientX: number, clientY: number, el: HTMLElement): number | null {
+	// Unit vector through a screen point, in camera space
+	private getCameraRay(clientX: number, clientY: number, el: HTMLElement): [number, number, number] {
 		const rect = el.getBoundingClientRect()
 		const width = Math.max(1, rect.width)
 		const height = Math.max(1, rect.height)
-		const size = this.structure.getSize()
+		const tanHalfFov = Math.tan(CAMERA_FIELD_OF_VIEW / 2)
+		const x = ((clientX - rect.left) / width * 2 - 1) * width / height * tanHalfFov
+		const y = (1 - (clientY - rect.top) / height * 2) * tanHalfFov
+		const length = Math.hypot(x, y, 1)
+		return [x / length, y / length, -1 / length]
+	}
+
+	private toWorldDirection([x, y, z]: [number, number, number]): [number, number, number] {
 		const sinX = Math.sin(this.xRotation)
 		const cosX = Math.cos(this.xRotation)
 		const sinY = Math.sin(this.yRotation)
 		const cosY = Math.cos(this.yRotation)
-		const right: [number, number, number] = [cosY, 0, sinY]
-		const up: [number, number, number] = [sinX * sinY, cosX, -sinX * cosY]
+		const tiltedZ = -y * sinX + z * cosX
+		return [x * cosY - tiltedZ * sinY, y * cosX + z * sinX, x * sinY + tiltedZ * cosY]
+	}
+
+	// Turns the camera, without moving it, so that the world direction appears along the camera ray
+	private lookSoThat(world: [number, number, number], ray: [number, number, number]) {
+		const eye = this.getEye()
+
+		// Pitch solves ray.y * cos(pitch) + ray.z * sin(pitch) = world.y
+		const phase = Math.atan2(ray[2], ray[1])
+		const spread = Math.acos(Math.max(-1, Math.min(1, world[1] / Math.hypot(ray[1], ray[2]))))
+		const offset = (angle: number) => Math.abs(Math.atan2(Math.sin(angle - this.xRotation), Math.cos(angle - this.xRotation)))
+		const pitch = offset(phase + spread) < offset(phase - spread) ? phase + spread : phase - spread
+		this.xRotation = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, Math.atan2(Math.sin(pitch), Math.cos(pitch))))
+
+		const depth = -ray[1] * Math.sin(this.xRotation) + ray[2] * Math.cos(this.xRotation)
+		this.yRotation = Math.atan2(ray[0], depth) - Math.atan2(world[0], world[2])
+
 		const forward = this.getForward()
-		const tanHalfFov = Math.tan(CAMERA_FIELD_OF_VIEW / 2)
-		const screenX = ((clientX - rect.left) / width * 2 - 1) * width / height * tanHalfFov
-		const screenY = (1 - (clientY - rect.top) / height * 2) * tanHalfFov
-		const ray: [number, number, number] = [
-			right[0] * screenX + up[0] * screenY + forward[0],
-			right[1] * screenX + up[1] * screenY + forward[1],
-			right[2] * screenX + up[2] * screenY + forward[2],
+		this.center = [
+			eye[0] + forward[0] * this.viewDist,
+			eye[1] + forward[1] * this.viewDist,
+			eye[2] + forward[2] * this.viewDist,
 		]
-		const rayLength = Math.hypot(...ray)
-		ray[0] /= rayLength
-		ray[1] /= rayLength
-		ray[2] /= rayLength
+	}
+
+	private getPickDepth(clientX: number, clientY: number, el: HTMLElement): number | null {
+		const size = this.structure.getSize()
+		const forward = this.getForward()
+		const ray = this.toWorldDirection(this.getCameraRay(clientX, clientY, el))
 		const origin = this.getEye()
 		const cameraIsInsideStructure = this.isCameraInside()
 		const cameraCell = origin.map(Math.floor)
