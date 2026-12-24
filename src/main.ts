@@ -48,6 +48,7 @@ const downloadBtn = document.getElementById('download-btn') as HTMLButtonElement
 const previewBtn = document.getElementById('preview-btn') as HTMLButtonElement
 const pendingFileNameEl = document.getElementById('pending-file-name') as HTMLDivElement
 const validationWarning = document.getElementById('validation-warning') as HTMLDivElement
+const resetViewButton = document.getElementById('reset-view-btn') as HTMLButtonElement
 
 const gl = canvas.getContext('webgl')
 if (!gl) {
@@ -148,6 +149,8 @@ class OrbitCamera {
 		this.viewDist = viewDist
 		this.initialViewDist = viewDist
 		let dragPos: [number, number, number, number] | null = null
+		// Decided when a drag starts, so orbiting through the structure doesn't switch modes mid-drag
+		let lookAround = false
 
 		el.addEventListener('mousedown', evt => {
 			if (evt.button === 1) {
@@ -158,10 +161,13 @@ class OrbitCamera {
 			}
 			if (evt.button === 0 || evt.button === 2) {
 				evt.preventDefault()
+				// preventDefault keeps focus in form fields, which would swallow WASD
+				el.focus({ preventScroll: true })
 				const depth = evt.button === 2
 					? this.getPickDepth(evt.clientX, evt.clientY, el) ?? this.viewDist
 					: this.viewDist
 				dragPos = [evt.clientX, evt.clientY, evt.button, depth]
+				lookAround = this.isCameraInside()
 			}
 		})
 		window.addEventListener('mousemove', evt => {
@@ -178,8 +184,7 @@ class OrbitCamera {
 					this.center[1] += dy * cosX * scale
 					this.center[2] += (-dx * sinY - dy * cosY * sinX) * scale
 				} else {
-					this.yRotation += dx / 100
-					this.xRotation += dy / 100
+					this.rotate(dx, dy, lookAround)
 				}
 				dragPos = [evt.clientX, evt.clientY, dragPos[2], dragPos[3]]
 				this.redraw()
@@ -193,6 +198,47 @@ class OrbitCamera {
 			this.viewDist += evt.deltaY / 100
 			this.redraw()
 		}, { passive: false })
+		// WASD moves the orbit center along the ground plane, relative to the view direction.
+		// Space moves it up, Shift or Ctrl moves it down.
+		// Uses physical key codes so it works on any keyboard layout.
+		const downKeys = ['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight']
+		const movementKeys = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', ...downKeys]
+		const heldKeys = new Set<string>()
+		let lastMoveTime: number | null = null
+		const move = (time: number) => {
+			if (heldKeys.size === 0) {
+				lastMoveTime = null
+				return
+			}
+			const elapsed = lastMoveTime === null ? 0 : Math.min(0.1, (time - lastMoveTime) / 1000)
+			lastMoveTime = time
+			const ahead = Number(heldKeys.has('KeyW')) - Number(heldKeys.has('KeyS'))
+			const side = Number(heldKeys.has('KeyD')) - Number(heldKeys.has('KeyA'))
+			const vertical = Number(heldKeys.has('Space')) - Number(downKeys.some(key => heldKeys.has(key)))
+			const length = Math.hypot(ahead, side, vertical)
+			if (length > 0) {
+				const distance = Math.max(4, this.viewDist) * elapsed / length
+				const sinY = Math.sin(this.yRotation)
+				const cosY = Math.cos(this.yRotation)
+				this.center[0] += (ahead * sinY + side * cosY) * distance
+				this.center[1] += vertical * distance
+				this.center[2] += (-ahead * cosY + side * sinY) * distance
+				this.renderImmediately()
+			}
+			requestAnimationFrame(move)
+		}
+		window.addEventListener('keydown', evt => {
+			if (!movementKeys.includes(evt.code)) return
+			if (evt.metaKey || evt.altKey) return
+			// Leave keys alone while a form control has focus (typing, Space on buttons, Shift+Tab)
+			if (evt.target !== el && evt.target !== document.body) return
+			evt.preventDefault()
+			const idle = heldKeys.size === 0
+			heldKeys.add(evt.code)
+			if (idle) requestAnimationFrame(move)
+		})
+		window.addEventListener('keyup', evt => heldKeys.delete(evt.code))
+		window.addEventListener('blur', () => heldKeys.clear())
 		el.addEventListener('contextmenu', evt => evt.preventDefault())
 		el.addEventListener('auxclick', evt => {
 			if (evt.button === 1) evt.preventDefault()
@@ -203,6 +249,7 @@ class OrbitCamera {
 		el.addEventListener('touchstart', evt => {
 			if (evt.touches.length === 1) {
 				touchPos = [evt.touches[0].clientX, evt.touches[0].clientY]
+				lookAround = this.isCameraInside()
 			} else if (evt.touches.length === 2) {
 				pinchDist = this.touchDistance(evt.touches)
 			}
@@ -212,8 +259,7 @@ class OrbitCamera {
 				evt.preventDefault()
 				const dx = evt.touches[0].clientX - touchPos[0]
 				const dy = evt.touches[0].clientY - touchPos[1]
-				this.yRotation += dx / 100
-				this.xRotation += dy / 100
+				this.rotate(dx, dy, lookAround)
 				touchPos = [evt.touches[0].clientX, evt.touches[0].clientY]
 				this.redraw()
 			} else if (evt.touches.length === 2 && pinchDist !== null) {
@@ -230,6 +276,42 @@ class OrbitCamera {
 		})
 	}
 
+	private getForward(): [number, number, number] {
+		const cosX = Math.cos(this.xRotation)
+		return [cosX * Math.sin(this.yRotation), -Math.sin(this.xRotation), -cosX * Math.cos(this.yRotation)]
+	}
+
+	private getEye(): [number, number, number] {
+		const forward = this.getForward()
+		return [
+			this.center[0] - forward[0] * this.viewDist,
+			this.center[1] - forward[1] * this.viewDist,
+			this.center[2] - forward[2] * this.viewDist,
+		]
+	}
+
+	private isCameraInside(): boolean {
+		const size = this.structure.getSize()
+		return this.getEye().every((coordinate, axis) => coordinate >= 0 && coordinate < size[axis])
+	}
+
+	// Orbits around the center from outside. With lookAround the camera stays put and turns instead,
+	// with the direction flipped so the scenery still follows the drag.
+	private rotate(dx: number, dy: number, lookAround: boolean) {
+		const eye = this.getEye()
+		const direction = lookAround ? -1 : 1
+		this.yRotation += direction * dx / 100
+		this.xRotation = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.xRotation + direction * dy / 100))
+		if (lookAround) {
+			const forward = this.getForward()
+			this.center = [
+				eye[0] + forward[0] * this.viewDist,
+				eye[1] + forward[1] * this.viewDist,
+				eye[2] + forward[2] * this.viewDist,
+			]
+		}
+	}
+
 	private getPickDepth(clientX: number, clientY: number, el: HTMLElement): number | null {
 		const rect = el.getBoundingClientRect()
 		const width = Math.max(1, rect.width)
@@ -241,7 +323,7 @@ class OrbitCamera {
 		const cosY = Math.cos(this.yRotation)
 		const right: [number, number, number] = [cosY, 0, sinY]
 		const up: [number, number, number] = [sinX * sinY, cosX, -sinX * cosY]
-		const forward: [number, number, number] = [cosX * sinY, -sinX, -cosX * cosY]
+		const forward = this.getForward()
 		const tanHalfFov = Math.tan(CAMERA_FIELD_OF_VIEW / 2)
 		const screenX = ((clientX - rect.left) / width * 2 - 1) * width / height * tanHalfFov
 		const screenY = (1 - (clientY - rect.top) / height * 2) * tanHalfFov
@@ -254,12 +336,8 @@ class OrbitCamera {
 		ray[0] /= rayLength
 		ray[1] /= rayLength
 		ray[2] /= rayLength
-		const origin: [number, number, number] = [
-			this.center[0] - forward[0] * this.viewDist,
-			this.center[1] - forward[1] * this.viewDist,
-			this.center[2] - forward[2] * this.viewDist,
-		]
-		const cameraIsInsideStructure = origin.every((coordinate, axis) => coordinate >= 0 && coordinate < size[axis])
+		const origin = this.getEye()
+		const cameraIsInsideStructure = this.isCameraInside()
 		const cameraCell = origin.map(Math.floor)
 
 		let rayStart = 0
@@ -336,7 +414,7 @@ class OrbitCamera {
 		this.redraw()
 	}
 
-	private reset() {
+	public reset() {
 		this.xRotation = 0.8
 		this.yRotation = 0.5
 		this.center = [...this.initialCenter]
@@ -476,6 +554,7 @@ async function loadStructure(file: File) {
 		camera.redraw()
 
 		dropzone.style.display = 'none'
+		resetViewButton.hidden = false
 		setStatus('')
 
 		loadedStructureBytes = bytes
@@ -519,6 +598,7 @@ async function setPendingStructure(file: File) {
 	camera = null
 	gl!.clear(gl!.COLOR_BUFFER_BIT | gl!.DEPTH_BUFFER_BIT)
 	dropzone.style.display = 'flex'
+	resetViewButton.hidden = true
 	dropzone.classList.add('structure-selected')
 	fileInput.value = ''
 
@@ -689,6 +769,15 @@ for (const evt of ['dragleave', 'drop']) {
 viewport.addEventListener('drop', e => {
 	const file = e.dataTransfer?.files?.[0]
 	if (file) setPendingStructure(file)
+})
+
+// The button sits inside the viewport, so keep presses on it from starting a camera drag
+resetViewButton.addEventListener('mousedown', evt => evt.stopPropagation())
+resetViewButton.addEventListener('touchstart', evt => evt.stopPropagation(), { passive: true })
+resetViewButton.addEventListener('click', () => {
+	camera?.reset()
+	// Hand focus back so the movement keys work right away
+	viewport.focus({ preventScroll: true })
 })
 
 gridToggle.addEventListener('change', () => camera?.redraw())

@@ -545,3 +545,21 @@ main#viewport {
   color: #83838c;
   cursor: not-allowed;
 }
+
+#reset-view-btn {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.6rem;
+  padding: 0.4rem 0.75rem;
+  font: inherit;
+  font-size: 0.85rem;
+  color: #e7e7ea;
+  background: #34343b;
+  border: 1px solid #4a4a52;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#reset-view-btn:hover {
+  background: #404048;
+}
